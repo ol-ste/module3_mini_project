@@ -1,14 +1,23 @@
+
 #include "bl/application.h"
 #include "bl/config.h"
+
+#include "cl/controllers/cannon_controller.h"
 #include "cl/controllers/combat_mode_controller.h"
+#include "cl/controllers/engine_controller.h"
 #include "cl/controllers/thermal_decoys_controller.h"
 #include "cl/controllers/thread_detection_controller.h"
 #include "cl/event_queue.h"
+
 #include "dl/adc_input.h"
 #include "dl/button.h"
+#include "dl/encoder_input.h"
 #include "dl/led.h"
+#include "dl/pwn_output.h"
 #include "dl/relay.h"
+
 #include "stm32f4xx_hal.h"
+
 #include <stdio.h>
 
 static EventQueue        event_queue;
@@ -24,22 +33,38 @@ static Button               combat_mode_trg(COMBAT_MODE_TRG_PORT, COMBAT_MODE_TR
 static Led                  combat_mode_action_indicator(GREEN_LED_PORT, GREEN_LED_PIN);
 static CombatModeController combat_mode_ctrl(&combat_mode_trg, &combat_mode_action_indicator, &event_queue);
 
-static TIM_HandleTypeDef thread_detection_htim;
-static AdcInput
-           thread_detection_sensor(&hadc1, ADC_CHANNEL_3, THREAD_DETECTION_SENSOR_PORT, THREAD_DETECTION_SENSOR_PIN);
-static Led low_thread_action_indicator(YELLOW_LED_PORT, YELLOW_LED_PIN);
-static Led high_thread_action_indicator(RED_LED_PORT, RED_LED_PIN);
+static ADC_HandleTypeDef        *thread_detection_adc = &hadc1;
+static AdcInput                  thread_detection_sensor(thread_detection_adc,
+                                                         ADC_CHANNEL_3,
+                                                         THREAD_DETECTION_SENSOR_PORT,
+                                                         THREAD_DETECTION_SENSOR_PIN);
+static Led                       low_thread_action_indicator(YELLOW_LED_PORT, YELLOW_LED_PIN);
+static Led                       high_thread_action_indicator(RED_LED_PORT, RED_LED_PIN);
 static ThreadDetectionController thread_detection_ctrl(&thread_detection_sensor,
                                                        &low_thread_action_indicator,
                                                        &high_thread_action_indicator,
                                                        &event_queue);
 
+static TIM_HandleTypeDef pwm_htim;
+static AdcInput          engine_sensor(&hadc1, ADC_CHANNEL_2, ENGINE_SENSOR_PORT, ENGINE_SENSOR_PIN);
+static PwmOutput         engine_output(&pwm_htim, TIM_CHANNEL_2, ENGINE_PORT, ENGINE_PIN, GPIO_AF1_TIM2);
+static EngineController  engine_ctrl(&engine_sensor, &engine_output);
+
+static TIM_HandleTypeDef cannon_encoder_htim;
+static EncoderInput      cannon_encoder(&cannon_encoder_htim, GPIOB, GPIO_PIN_6, GPIO_PIN_7, GPIO_AF2_TIM4);
+static TIM_HandleTypeDef cannon_servo_htim;
+static PwmOutput         cannon_servo(&cannon_servo_htim, TIM_CHANNEL_2, GPIOA, GPIO_PIN_9, GPIO_AF1_TIM1);
+static CannonController  cannon_ctrl(&cannon_encoder, &cannon_servo, &event_queue);
+
+static TIM_HandleTypeDef common_htim;
+
 extern "C" void Error_Handler(void);
 
-/* ======================= Hardware init ======================= */
+// ======================= Hardware init =======================
 
 static void clocks_init() {
     __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
 }
 
 static void adc_Init(void) {
@@ -56,13 +81,17 @@ static void adc_Init(void) {
     hadc1.Init.NbrOfConversion       = 1;
     hadc1.Init.DMAContinuousRequests = DISABLE;
     hadc1.Init.EOCSelection          = ADC_EOC_SINGLE_CONV;
-    HAL_ADC_Init(&hadc1);
+
+    if (HAL_ADC_Init(&hadc1) != HAL_OK) {
+        Error_Handler();
+    }
 }
 
-static void
-timer_init(TIM_HandleTypeDef *htim, TIM_TypeDef *tim_instance, IRQn_Type tim_irqn, uint32_t priority, uint32_t period) {
+// ======================= Base timer init =======================
+
+static void timer_init(TIM_HandleTypeDef *htim, TIM_TypeDef *tim_instance, uint32_t prescaler, uint32_t period) {
     htim->Instance               = tim_instance;
-    htim->Init.Prescaler         = 1600 - 1; // 16 MHz / 1600 = 10 kHz
+    htim->Init.Prescaler         = prescaler - 1;
     htim->Init.CounterMode       = TIM_COUNTERMODE_UP;
     htim->Init.Period            = period - 1;
     htim->Init.ClockDivision     = TIM_CLOCKDIVISION_DIV1;
@@ -71,43 +100,65 @@ timer_init(TIM_HandleTypeDef *htim, TIM_TypeDef *tim_instance, IRQn_Type tim_irq
     if (HAL_TIM_Base_Init(htim) != HAL_OK) {
         Error_Handler();
     }
+}
 
+static void timer_start_interrupt(TIM_HandleTypeDef *htim, IRQn_Type tim_irqn, uint32_t priority) {
     HAL_NVIC_SetPriority(tim_irqn, priority, 0);
     HAL_NVIC_EnableIRQ(tim_irqn);
 
     __HAL_TIM_CLEAR_FLAG(htim, TIM_FLAG_UPDATE);
-    HAL_TIM_Base_Start_IT(htim);
+
+    if (HAL_TIM_Base_Start_IT(htim) != HAL_OK) {
+        Error_Handler();
+    }
 }
 
-static void timers_init(void) {
+// ======================= Timers init =======================
+
+static void timers_init() {
     __HAL_RCC_TIM2_CLK_ENABLE();
-    timer_init(&thermal_decoys_htim, TIM2, TIM2_IRQn, 1, 10);
+    timer_init(&pwm_htim, TIM2, 16, 1000);
+
+    __HAL_RCC_TIM1_CLK_ENABLE();
+    timer_init(&cannon_servo_htim, TIM1, 16, 20000);
 
     __HAL_RCC_TIM3_CLK_ENABLE();
-    timer_init(&combat_mode_htim, TIM3, TIM3_IRQn, 2, 10);
+    timer_init(&combat_mode_htim, TIM3, 1600, 10);
+    timer_start_interrupt(&combat_mode_htim, TIM3_IRQn, 2);
 
     __HAL_RCC_TIM4_CLK_ENABLE();
-    timer_init(&thread_detection_htim, TIM4, TIM4_IRQn, 2, 25);
+    __HAL_RCC_TIM5_CLK_ENABLE();
+
+    timer_init(&thermal_decoys_htim, TIM5, 1600, 10);
+    timer_start_interrupt(&thermal_decoys_htim, TIM5_IRQn, 1);
+
+    __HAL_RCC_TIM9_CLK_ENABLE();
+    timer_init(&common_htim, TIM9, 1600, 25);
+    timer_start_interrupt(&common_htim, TIM1_BRK_TIM9_IRQn, 2);
 }
 
-/* ======================= ISRs ======================= */
+// ======================= ISRs =======================
+
 extern "C" {
+
 void EXTI0_IRQHandler(void) {
     HAL_GPIO_EXTI_IRQHandler(thermal_decoys_trg.pin);
 }
-void EXTI1_IRQHandler(void) {
+void EXTI4_IRQHandler(void) {
     HAL_GPIO_EXTI_IRQHandler(combat_mode_trg.pin);
 }
 
-void TIM2_IRQHandler(void) {
-    HAL_TIM_IRQHandler(&thermal_decoys_htim);
-}
 void TIM3_IRQHandler(void) {
     HAL_TIM_IRQHandler(&combat_mode_htim);
 }
-void TIM4_IRQHandler(void) {
-    HAL_TIM_IRQHandler(&thread_detection_htim);
+void TIM5_IRQHandler(void) {
+    HAL_TIM_IRQHandler(&thermal_decoys_htim);
 }
+void TIM1_BRK_TIM9_IRQHandler(void) {
+    HAL_TIM_IRQHandler(&common_htim);
+}
+
+// ======================= HAL callbacks =======================
 
 void HAL_GPIO_EXTI_Callback(uint16_t pin) {
     if (thermal_decoys_ctrl.can_handle_trigger(pin)) {
@@ -125,13 +176,16 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     if (combat_mode_htim.Instance == htim->Instance) {
         combat_mode_ctrl.handle_timer_tick();
     }
-    if (thread_detection_htim.Instance == htim->Instance) {
+    if (common_htim.Instance == htim->Instance) {
         thread_detection_ctrl.handle_timer_tick();
+        engine_ctrl.handle_timer_tick();
+        cannon_ctrl.handle_timer_tick();
     }
 }
-}
 
-/* ======================= Public API ======================= */
+} // extern "C"
+
+// ======================= Public API =======================
 
 void application_init() {
     clocks_init();
@@ -141,6 +195,8 @@ void application_init() {
     thermal_decoys_ctrl.init();
     combat_mode_ctrl.init();
     thread_detection_ctrl.init();
+    engine_ctrl.init();
+    cannon_ctrl.init();
 }
 
 bool application_has_pending_events() {
@@ -158,6 +214,9 @@ void application_process_next_event() {
         }
         if (thread_detection_ctrl.can_handle_event(&evt)) {
             thread_detection_ctrl.handle_event(&evt);
+        }
+        if (cannon_ctrl.can_handle_event(&evt)) {
+            cannon_ctrl.handle_event(&evt);
         }
     }
 }

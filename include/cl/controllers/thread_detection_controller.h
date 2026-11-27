@@ -19,7 +19,7 @@ private:
     EventQueue   *event_queue;
     MovingAverage filter;
 
-    const uint16_t LOW_THREAD_THRESHOLD  = 2500;
+    const uint16_t LOW_THREAD_THRESHOLD  = 3500;
     const uint16_t HIGH_THREAD_THRESHOLD = 3800;
 
     volatile thread_detection_state_t current_state = ST_THD_IDLE;
