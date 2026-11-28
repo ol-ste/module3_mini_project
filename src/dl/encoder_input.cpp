@@ -22,30 +22,21 @@ void EncoderInput::init() {
 
     HAL_GPIO_Init(encoder_port, &gpio);
 
-    // Timer configuration is provided externally.
     TIM_Encoder_InitTypeDef encoder = {};
-
-    encoder.EncoderMode = TIM_ENCODERMODE_TI12;
-
-    encoder.IC1Polarity  = TIM_ICPOLARITY_RISING;
-    encoder.IC1Selection = TIM_ICSELECTION_DIRECTTI;
-    encoder.IC1Prescaler = TIM_ICPSC_DIV1;
-    encoder.IC1Filter    = 15;
+    encoder.EncoderMode             = TIM_ENCODERMODE_TI12;
+    encoder.IC1Polarity             = TIM_ICPOLARITY_RISING;
+    encoder.IC1Selection            = TIM_ICSELECTION_DIRECTTI;
+    encoder.IC1Prescaler            = TIM_ICPSC_DIV1;
+    encoder.IC1Filter               = 15;
 
     encoder.IC2Polarity  = TIM_ICPOLARITY_RISING;
     encoder.IC2Selection = TIM_ICSELECTION_DIRECTTI;
     encoder.IC2Prescaler = TIM_ICPSC_DIV1;
     encoder.IC2Filter    = 15;
 
-    if (HAL_TIM_Encoder_Init(htim, &encoder) != HAL_OK) {
-        Error_Handler();
-    }
-
+    HAL_TIM_Encoder_Init(htim, &encoder);
     __HAL_TIM_SET_COUNTER(htim, 0);
-
-    if (HAL_TIM_Encoder_Start(htim, TIM_CHANNEL_ALL) != HAL_OK) {
-        Error_Handler();
-    }
+    HAL_TIM_Encoder_Start(htim, TIM_CHANNEL_ALL);
 
     last_count = 0;
 }

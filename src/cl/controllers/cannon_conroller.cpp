@@ -57,17 +57,7 @@ void CannonController::handle_timer_tick() {
 }
 
 void CannonController::update_position() {
-    volatile uint8_t  a_value;
-    volatile uint8_t  b_value;
-    volatile uint16_t count;
-    volatile int16_t  delta;
-
-    a_value = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_6);
-    b_value = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7);
-
-    count = encoder->get_count();
-    delta = encoder->get_delta();
-
+    int16_t delta = encoder->get_delta();
     if (delta == 0) {
         return;
     }

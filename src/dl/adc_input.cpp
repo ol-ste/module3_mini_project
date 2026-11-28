@@ -21,13 +21,10 @@ void AdcInput::init() {
 
 uint32_t AdcInput::read_value() {
     ADC_ChannelConfTypeDef ch = {};
-
-    ch.Channel      = adc_channel;
-    ch.Rank         = 1;
-    ch.SamplingTime = ADC_SAMPLETIME_84CYCLES;
-
+    ch.Channel                = adc_channel;
+    ch.Rank                   = 1;
+    ch.SamplingTime           = ADC_SAMPLETIME_84CYCLES;
     HAL_ADC_ConfigChannel(hadc, &ch);
-
     HAL_ADC_Start(hadc);
 
     HAL_ADC_PollForConversion(hadc, 10);
