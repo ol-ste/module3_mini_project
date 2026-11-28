@@ -5,16 +5,6 @@
 #include <stdint.h>
 
 class EncoderInput {
-private:
-    TIM_HandleTypeDef *htim;
-
-    GPIO_TypeDef *encoder_port;
-    uint16_t      encoder_pin_a;
-    uint16_t      encoder_pin_b;
-    uint32_t      alternate_function;
-
-    uint16_t last_count;
-
 public:
     EncoderInput(TIM_HandleTypeDef *htim_value,
                  GPIO_TypeDef      *port_value,
@@ -26,4 +16,14 @@ public:
 
     int16_t  get_delta();
     uint16_t get_count();
+
+private:
+    TIM_HandleTypeDef *htim;
+
+    GPIO_TypeDef *encoder_port;
+    uint16_t      encoder_pin_a;
+    uint16_t      encoder_pin_b;
+    uint32_t      alternate_function;
+
+    uint16_t last_count;
 };

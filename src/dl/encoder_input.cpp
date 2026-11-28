@@ -1,6 +1,8 @@
 
 #include "dl/encoder_input.h"
 
+extern "C" void Error_Handler(void);
+
 EncoderInput::EncoderInput(TIM_HandleTypeDef *htim_value,
                            GPIO_TypeDef      *port_value,
                            uint16_t           pin_a_value,
@@ -15,11 +17,12 @@ void EncoderInput::init() {
     gpio.Pin       = encoder_pin_a | encoder_pin_b;
     gpio.Mode      = GPIO_MODE_AF_PP;
     gpio.Pull      = GPIO_PULLUP;
-    gpio.Speed     = GPIO_SPEED_FREQ_HIGH;
+    gpio.Speed     = GPIO_SPEED_FREQ_LOW;
     gpio.Alternate = alternate_function;
 
     HAL_GPIO_Init(encoder_port, &gpio);
 
+    // Timer configuration is provided externally.
     TIM_Encoder_InitTypeDef encoder = {};
 
     encoder.EncoderMode = TIM_ENCODERMODE_TI12;
@@ -34,9 +37,15 @@ void EncoderInput::init() {
     encoder.IC2Prescaler = TIM_ICPSC_DIV1;
     encoder.IC2Filter    = 15;
 
-    HAL_TIM_Encoder_Init(htim, &encoder);
+    if (HAL_TIM_Encoder_Init(htim, &encoder) != HAL_OK) {
+        Error_Handler();
+    }
+
     __HAL_TIM_SET_COUNTER(htim, 0);
-    HAL_TIM_Encoder_Start(htim, TIM_CHANNEL_ALL);
+
+    if (HAL_TIM_Encoder_Start(htim, TIM_CHANNEL_ALL) != HAL_OK) {
+        Error_Handler();
+    }
 
     last_count = 0;
 }
@@ -52,5 +61,5 @@ int16_t EncoderInput::get_delta() {
 }
 
 uint16_t EncoderInput::get_count() {
-    return __HAL_TIM_GET_COUNTER(htim);
+    return (uint16_t)__HAL_TIM_GET_COUNTER(htim);
 }

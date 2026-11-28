@@ -127,6 +127,8 @@ static void timers_init() {
     timer_start_interrupt(&combat_mode_htim, TIM3_IRQn, 2);
 
     __HAL_RCC_TIM4_CLK_ENABLE();
+    timer_init(&cannon_encoder_htim, TIM4, 1, 65536);
+
     __HAL_RCC_TIM5_CLK_ENABLE();
 
     timer_init(&thermal_decoys_htim, TIM5, 1600, 10);
